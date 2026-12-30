@@ -12,7 +12,10 @@ FLOWS = ["Revenue", "Cost of revenue", "Gross profit", "SG&A", "Operating income
          "Net income", "Depreciation", "Operating cash flow", "Capex",
          "Dividends paid", "Share buybacks",
          "Net interest income", "Fee & other income", "Operating costs",
-         "Credit loss provisions"]
+         "Credit loss provisions",
+         # Used by the DCF only
+         "Interest cost", "Interest in financing", "Interest earned", "Lease payments", "Lease interest",
+         "Share-based pay", "Tax charge", "Pre-tax profit"]
 
 
 def add_ratios(q, periods_per_year=4):

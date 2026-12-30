@@ -96,10 +96,18 @@ def _plain(name):
 
 
 @lru_cache(maxsize=256)
+def _yahoo_search_cached(query):
+    """Yahoo's results, remembered. Failures raise an error, which isn't remembered."""
+    quotes = yf.Search(query, max_results=10, news_count=0).quotes
+    if not quotes:
+        raise LookupError("no results")
+    return quotes
+
+
 def _yahoo_search(query):
     """Yahoo Finance's search results for a name or ticker (empty if unavailable)."""
     try:
-        return yf.Search(query, max_results=10, news_count=0).quotes
+        return _yahoo_search_cached(query)
     except Exception:
         return []
 
@@ -119,7 +127,6 @@ def prefers_europe(query):
     return "." in symbol and symbol.rsplit(".", 1)[1] in EXCHANGES
 
 
-@lru_cache(maxsize=256)
 def _yahoo_matches(query):
     """Shares on UK and European exchanges that Yahoo finds for a name or ticker."""
     found = []
@@ -236,7 +243,10 @@ FALLBACKS = [
      r"|ProfitFromOperations|OperatingIncome$|EBIT$)"),
     (["PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
       "PurchaseOfPropertyPlantAndEquipment"],
-     r"^PurchaseOfPropertyPlantAndEquipment"),
+     # Also Airbus "PurchasesOfIntangibleAssetsPropertyPlantAndEquipment..." and
+     # LVMH "OperatingInvestments..." (its name for capital spending).
+     r"^(Purchases?Of\w*PropertyPlantAndEquipment"
+     r"|OperatingInvestmentsClassifiedAsInvestingActivities)"),
     (["LongtermBorrowings", "NoncurrentPortionOfNoncurrentBorrowings"],
      r"^(Noncurrent\w*Borrowings|LongtermBorrowings)"),
     (["CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
@@ -245,10 +255,14 @@ FALLBACKS = [
     (["PaymentsToAcquireOrRedeemEntitysShares"],
      r"^((Purchase|Repurchase|Buyback|OwnSharesPurchased)\w*(Cancellation|Buyback|Repurchase)"
      r"|ShareBuyback|SharesBoughtBack)"),
+    # Rent under leases, e.g. Tesco "RepaymentOfCapitalElementOfObligationsUnderLeases...".
+    (["PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities"],
+     r"^(Rep|P)ayments?(?!\w*(Borrowing|Loan|Debt|Receivable|Interest))\w*Lease"),
 ]
 # Cash paid out is sometimes tagged as a negative number (e.g. in the statement
 # of changes in equity); these items are always shown as positive amounts.
-ALWAYS_POSITIVE = {"PaymentsToAcquireOrRedeemEntitysShares"}
+ALWAYS_POSITIVE = {"PaymentsToAcquireOrRedeemEntitysShares",
+                   "PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities"}
 
 
 def get_company_facts(lei):

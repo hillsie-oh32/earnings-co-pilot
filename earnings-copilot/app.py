@@ -20,10 +20,12 @@ from analysis.report import (build_numbers, get_documents, run_ai_report, save_r
 from analysis.peers import (compare, summary as peer_summary, COLUMNS as PEER_COLUMNS,
                             FORMATS as PEER_FORMATS)
 from analysis.dcf import (default_assumptions, run_dcf, implied_growth, sensitivity,
-                          RISK_FREE, EQUITY_PREMIUM)
+                          scenarios, EQUITY_PREMIUM, DEBT_SPREAD, CASE_GROWTH, CASE_MARGIN,
+                          CASE_RATE)
 from analysis.report import shareholder_returns, history_text
 from data.market import get_market_data, get_quote, market_as_text, MarketDataUnavailable
 from data.peers import suggest_peers, all_companies
+from data.rates import risk_free_rate
 from data.insiders import get_insider_trades, insiders_as_text, summarise as summarise_insiders
 from data.uk_insiders import get_insider_trades as get_uk_insider_trades
 from data.fr_insiders import get_insider_trades as get_fr_insider_trades
@@ -167,6 +169,12 @@ def load_market(ticker, foreign, region):
         return get_market_data(ticker, foreign, region), None
     except MarketDataUnavailable as error:
         return None, str(error)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_risk_free(currency):
+    """The government bond yield for a currency, cached for an hour."""
+    return risk_free_rate(currency)
 
 
 def performance_chart(market, years, name):
@@ -1012,6 +1020,11 @@ with dcf_tab:
     elif pd.isna(n["now"]["Revenue"]) or n["now"]["Revenue"] <= 0:
         st.info("A DCF needs a revenue history to project forward, and this company "
                 "doesn't report revenue yet.")
+    elif (base := default_assumptions(
+            n, market, (bond := load_risk_free(cur))["rate"])) is None:
+        st.info("The DCF isn't available here: this company's operating cash flow or "
+                "capital spending couldn't be found in its filed figures, and the model "
+                "needs both.")
     else:
         sym = SYMBOLS.get(cur, cur + " ")
         latest = "last 12 months'" if n["quarterly"] else "latest year's"
@@ -1020,7 +1033,6 @@ with dcf_tab:
                        "DCF is less suitable here, because cash flows mix the company's own "
                        "money with customers' money. Treat the result with extra caution.",
                        icon=":material/warning:")
-        base = default_assumptions(n, market)
         prefix = f"dcf_{n['ticker']}_"
         defaults = {"growth": base["growth"] * 100, "margin": base["margin"] * 100,
                     "terminal": base["terminal_growth"] * 100,
@@ -1042,8 +1054,8 @@ with dcf_tab:
         margin = left.slider(
             "Free cash flow margin", -20.0, 60.0, step=0.25, format="%.2f%%",
             key=prefix + "margin",
-            help=f"Free cash flow as a share of revenue. Starts at the {latest} "
-                 f"figure ({base['margin']:.1%}).") / 100
+            help=f"Free cash flow before interest, as a share of revenue. Starts at the "
+                 f"{latest} figure ({base['margin']:.1%}): see the steps below.") / 100
         terminal = right.slider(
             "Long-term growth after year 5", 0.0, 4.0, step=0.25, format="%.2f%%",
             key=prefix + "terminal",
@@ -1054,9 +1066,32 @@ with dcf_tab:
             key=prefix + "rate",
             help=f"The return investors require for the risk. Starts at the weighted "
                  f"average cost of capital: cost of equity {base['cost_of_equity']:.1%} "
-                 f"(risk-free {RISK_FREE:.2%} + beta {base['beta']:.2f} × equity risk "
-                 f"premium {EQUITY_PREMIUM:.0%}), blended with the cost of debt.") / 100
+                 f"(risk-free {bond['rate']:.2%} + beta {base['beta']:.2f} × equity risk "
+                 f"premium {EQUITY_PREMIUM:.0%}), blended with the cost of debt after tax "
+                 f"({base['cost_of_debt'] * (1 - base['tax']):.1%}, for "
+                 f"{base['weight_debt']:.0%} of the funding).") / 100
         st.button("Reset to starting assumptions", on_click=reset)
+        if not base["debt_known"]:
+            st.warning("This company's total debt couldn't be found in its filed figures, so "
+                       "the model doesn't subtract any. Interest is left as a cost instead, "
+                       "but the result may still be too high.", icon=":material/warning:")
+        st.caption(f"Risk-free rate: {bond['rate']:.2%}, {bond['name']}, {bond['date']} "
+                   + ("(FRED)" if bond["live"] else "(saved figure: the live rate is "
+                      "unavailable)")
+                   + f". Tax rate: {base['tax']:.0%}, {base['tax_source']}.")
+        with st.expander("Where the starting free cash flow comes from"):
+            steps = pd.DataFrame(base["cash_flow_steps"] + [
+                ("Free cash flow before interest", base["cash_flow"])],
+                columns=["Step", f"{cur} m"])
+            steps[f"{cur} m"] = steps[f"{cur} m"] / 1e6
+            st.dataframe(steps.style.format({f"{cur} m": "{:,.0f}"}), hide_index=True,
+                         width="stretch")
+            st.markdown("Reported cash flow is after interest. The model discounts at a "
+                        "rate that already includes the cost of debt, and then subtracts "
+                        "the debt, so interest is added back here to avoid counting it "
+                        "twice. Share-based pay is deducted because paying staff in "
+                        "shares is a real cost to shareholders, even though no cash "
+                        "leaves the company.")
 
         args = (base["revenue"], growth, margin, terminal, rate, base["net_debt"],
                 base["shares"])
@@ -1067,12 +1102,15 @@ with dcf_tab:
         else:
             price = market["price"] if market else None
             per_share = result["per_share"]
+            below_zero = per_share is not None and per_share < 0
             st.subheader("Result")
             cols = st.columns(4)
             cols[0].metric("Model value per share",
-                           f"{sym}{per_share:,.2f}" if per_share is not None else "n/a",
+                           "Below zero" if below_zero
+                           else f"{sym}{per_share:,.2f}" if per_share is not None else "n/a",
                            delta=(f"{per_share / price - 1:+.1%} vs price"
-                                  if per_share is not None and price else None),
+                                  if per_share is not None and price and not below_zero
+                                  else None),
                            delta_color="off",
                            help=f"Current share price: {sym}{price:,.2f}" if price else None)
             cols[1].metric("Enterprise value", money(result["enterprise_value"], cur),
@@ -1098,6 +1136,56 @@ with dcf_tab:
                         "achievable is the real question a DCF helps you ask.",
                         icon=":material/lightbulb:")
 
+            if margin <= 0:
+                st.warning("The company is spending more cash than it brings in, so the model "
+                           "can't give a sensible value from today's figures. That can mean "
+                           "trouble, or heavy investment for the future. To explore it, set "
+                           "the margin slider to a level you think it could reach.",
+                           icon=":material/warning:")
+
+            st.subheader("Bear, base and bull cases")
+            cases = scenarios(*args)
+            if cases is None:
+                st.info("These need a positive free cash flow margin. While a company is "
+                        "using up cash, faster growth in the model only means bigger losses.")
+            else:
+                st.caption(f"The base case is your assumptions. The bear case has growth "
+                           f"{CASE_GROWTH * 100:.0f} percentage points a year lower, a margin "
+                           f"{CASE_MARGIN:.0%} smaller and a discount rate "
+                           f"{CASE_RATE * 100:.1f} points higher. The bull case is the "
+                           "opposite. They show how wide the range is, not how likely each "
+                           "case is.")
+                left, right = st.columns(2)
+                shown = cases.set_index("Case").drop(columns="Enterprise value")
+                right.dataframe(shown.rename(columns={"Per share": "Value per share"})
+                                .style.format({"Growth": "{:.1%}", "Margin": "{:.1%}",
+                                               "Discount rate": "{:.1%}",
+                                               "Value per share": sym + "{:,.2f}"},
+                                              na_rep="n/a"), width="stretch")
+                if cases["Per share"].notna().any():
+                    bars = alt.Chart(
+                        cases.dropna(subset=["Per share"]),
+                        title=f"Model value per share ({cur})").encode(
+                        y=alt.Y("Case:N", title=None, sort=["Bear", "Base", "Bull"]),
+                        x=alt.X("Per share:Q", title=None,
+                                axis=alt.Axis(grid=True, gridOpacity=0.3)))
+                    layers = [bars.mark_bar(cornerRadiusEnd=4, color=SERIES[0], height=20).encode(
+                        tooltip=[alt.Tooltip("Case:N"),
+                                 alt.Tooltip("Per share:Q", format=",.2f")])]
+                    if price:
+                        line = alt.Chart(pd.DataFrame({"Price": [price]})).encode(x="Price:Q")
+                        layers.append(line.mark_rule(color=SERIES[1], strokeWidth=2,
+                                                     strokeDash=[5, 4]).encode(
+                            tooltip=[alt.Tooltip("Price:Q", title="Share price", format=",.2f")]))
+                    left.altair_chart(alt.layer(*layers).properties(height=170), width="stretch")
+                    if price:
+                        left.caption(f"Dashed line: today's share price, {sym}{price:,.2f}.")
+                if (cases["Per share"] < 0).any():
+                    right.caption("A value below zero means that, in that case, the business is "
+                                  "worth less than its debt. Shareholders can't lose more than "
+                                  "their investment, so read it as zero.")
+
+            st.subheader("Projection")
             left, right = st.columns(2)
             projection = result["projection"].copy()
             projection["Year"] = projection["Year"].map(lambda y: f"Year {y}")
@@ -1142,23 +1230,23 @@ with dcf_tab:
             st.markdown(f"""
 1. **Revenue** starts from the {latest} figure ({money(base['revenue'], cur)}) and grows at
    your chosen rate for 5 years.
-2. **Free cash flow** each year = revenue × your FCF margin. Free cash flow here is
-   operating cash flow minus capital spending, a simple stand-in for the "unlevered"
-   cash flow a full model would build from operating profit.
+2. **Free cash flow** each year = revenue × your FCF margin. It is measured before
+   interest ("unlevered"): operating cash flow minus capital spending, with after-tax
+   interest added back, and share-based pay and rent under leases deducted.
 3. **Terminal value** = year 5 free cash flow × (1 + long-term growth) ÷ (discount rate −
    long-term growth): the value of every year after year 5.
 4. **Enterprise value** = all of these discounted to today. **Equity value** = enterprise
    value − net debt ({money(base['net_debt'], cur)}). **Per share** = equity value ÷
    {f"{base['shares'] / 1e9:,.2f}bn" if base['shares'] else "the number of"} shares.
 
-**Simplifications:** one growth rate for all 5 years; a constant margin; the discount
-rate uses fixed market assumptions (risk-free rate {RISK_FREE:.2%}, equity risk premium
-{EQUITY_PREMIUM:.0%}) and Yahoo's beta, limited to 0.8-2.0. Real models forecast each line
+**Discount rate:** the risk-free rate is the {bond['name']} yield ({bond['rate']:.2%},
+{bond['date']}). The equity risk premium ({EQUITY_PREMIUM:.0%}) and the extra cost of
+borrowing ({DEBT_SPREAD:.1%}) are fixed assumptions. Beta is Yahoo's, limited to 0.8-2.0.
+
+**Simplifications:** one growth rate for all 5 years; a constant margin; net debt leaves
+out pensions, minority interests and long-term investments. Real models forecast each line
 of the accounts and vary these over time.
-""" + ("" if n["region"] == "US" else """
-**Note:** the risk-free rate and tax rate are US figures, used here for simplicity. For a
-UK or European company, local government bond yields and tax rates would be more accurate.
-"""))
+""")
 
 # --- Tab 5: AI report ------------------------------------------------------------
 with ai_tab:

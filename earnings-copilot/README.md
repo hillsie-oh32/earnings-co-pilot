@@ -17,7 +17,7 @@ Type a company name or ticker. The tool downloads the company's financial data a
 - A check of the company's filing history for auditor changes, restatements and late filings
 - **Market & dividends:** share price performance against the S&P 500, valuation (P/E, forward P/E, price-to-book, EV/EBITDA), dividend yield and history, dividends and buybacks from the cash flow statement, a dividend-cover check, and **analysts' consensus** (Strong Buy to Strong Sell, with price targets) as reported by Yahoo Finance
 - **Peer comparison ("comps"):** peers suggested automatically (same SEC industry code, similar size; editable), compared on growth, margins, leverage, valuation and red flags (or bank measures for banks), with the peer median and a plain-English summary of where the company stands
-- **DCF valuation:** an interactive discounted cash flow model (growth, free cash flow margin, long-term growth and discount rate as sliders, starting from the company's own figures and a CAPM-based WACC), with a **reverse DCF** showing the growth the share price implies and a sensitivity table. US non-financial companies; clearly labelled as illustrative
+- **DCF valuation:** an interactive discounted cash flow model (growth, free cash flow margin, long-term growth and discount rate as sliders, starting from the company's own figures and a CAPM-based WACC), with **bear, base and bull cases**, a **reverse DCF** showing the growth the share price implies and a sensitivity table. Cash flow is unlevered (after-tax interest added back, share-based pay and rent deducted), and the risk-free rate is the current government bond yield for the company's currency. US, UK and European non-financial companies; clearly labelled as illustrative
 - **Insider trading:** directors' and executives' own buys and sales of the company's shares, separating open-market trades from routine pay items (awards, option exercises, share plans, sales to cover tax):
   - **US:** SEC Form 4 filings, flagging sales pre-arranged under 10b5-1 plans
   - **UK:** "Director/PDMR Shareholding" notices from the FCA's National Storage Mechanism, read from the standard notification table that UK market abuse rules require (each company fills it in slightly differently, so the reader was tested against 11 companies' notices and checked against the originals)
@@ -122,13 +122,14 @@ data/sec.py            Financial figures from the SEC; name → ticker matching
 data/esef.py           UK and European annual reports (ESEF, via filings.xbrl.org)
 data/filings.py        Filing text: earnings releases, 10-K/10-Q, 6-K, 20-F
 data/market.py         Share prices, valuation, dividends and analyst ratings (Yahoo Finance)
+data/rates.py          Government bond yields by currency (FRED), for the DCF
 data/peers.py          Suggests peer companies (same industry, similar size)
 data/insiders.py       Insider trades from SEC Form 4 filings
 data/uk_insiders.py    UK directors' dealings (PDMR notices, FCA National Storage Mechanism)
 data/fr_insiders.py    French directors' declarations (AMF)
 data/industries.json   SEC industry codes of the ~1,500 largest companies
 analysis/peers.py      The peer comparison table and summary
-analysis/dcf.py        The DCF model, reverse DCF and sensitivity table
+analysis/dcf.py        The DCF model, bear/base/bull cases, reverse DCF and sensitivity table
 build_industry_list.py Rebuilds industries.json (run occasionally)
 analysis/metrics.py    Margins, growth, cash flow, bank ratios
 analysis/red_flags.py  Accounting red flags and bank checks

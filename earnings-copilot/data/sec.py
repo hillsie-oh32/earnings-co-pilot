@@ -45,11 +45,22 @@ FLOW_TAGS = {
         "Net income": ["NetIncomeLoss", "ProfitLoss"],
         "Depreciation": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                          "DepreciationAmortizationAndAccretionNet", "Depreciation"],
-        "Operating cash flow": ["NetCashProvidedByUsedInOperatingActivities"],
-        "Capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
+        "Operating cash flow": ["NetCashProvidedByUsedInOperatingActivities",
+                                "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+        "Capex": ["PaymentsToAcquirePropertyPlantAndEquipment",
+                  "PaymentsToAcquireProductiveAssets"],  # e.g. Nvidia, Amazon
         # Returns to shareholders (cash paid out, from the cash flow statement)
         "Dividends paid": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"],
         "Share buybacks": ["PaymentsForRepurchaseOfCommonStock"],
+        # For the DCF: what's needed to get to cash flow before financing costs
+        "Interest cost": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt",
+                          "InterestPaidNet", "InterestPaid"],
+        "Interest earned": ["InvestmentIncomeInterest", "InvestmentIncomeInterestAndDividend"],
+        "Share-based pay": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
+        "Tax charge": ["IncomeTaxExpenseBenefit"],
+        "Pre-tax profit": [
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
         # Banks
         "Net interest income": ["InterestIncomeExpenseNet"],
         "Fee & other income": ["NoninterestIncome"],
@@ -81,6 +92,18 @@ FLOW_TAGS = {
         "Dividends paid": ["DividendsPaidClassifiedAsFinancingActivities", "DividendsPaid",
                            "DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities"],
         "Share buybacks": ["PaymentsToAcquireOrRedeemEntitysShares"],
+        # For the DCF. IFRS lets companies put interest under operating or
+        # financing cash flows. Only interest inside operating cash flow needs
+        # adding back, so the two are kept apart.
+        "Interest cost": ["InterestPaidClassifiedAsOperatingActivities"],
+        "Interest in financing": ["InterestPaidClassifiedAsFinancingActivities"],
+        "Interest earned": ["InterestReceivedClassifiedAsOperatingActivities"],
+        # IFRS counts most rent as repaying a lease, outside operating cash flow.
+        "Lease payments": ["PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities"],
+        "Lease interest": ["InterestExpenseOnLeaseLiabilities"],
+        "Share-based pay": ["AdjustmentsForSharebasedPayments"],
+        "Tax charge": ["IncomeTaxExpenseContinuingOperations"],
+        "Pre-tax profit": ["ProfitLossBeforeTax"],
         # Banks
         "Net interest income": ["InterestRevenueExpense"],
         # Some banks (e.g. BNP Paribas) report the two sides separately.
@@ -99,6 +122,11 @@ FLOW_TAGS = {
             "ImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss"],
     },
 }
+
+# Items only the DCF uses. Full-year figures are also kept, because some US
+# companies give these details only in their annual report.
+DCF_ITEMS = ["Interest cost", "Interest in financing", "Interest earned", "Lease payments", "Lease interest",
+             "Share-based pay", "Tax charge", "Pre-tax profit"]
 
 # Balance sheet items: amounts held AT a point in time (the period end).
 BALANCE_TAGS = {
@@ -420,6 +448,12 @@ def financials_from_facts(company, all_facts):
         metric: _combine_tags(facts, tags, to_flow, currency)
         for metric, tags in FLOW_TAGS[standard].items()
     })
+    annual = pd.DataFrame({
+        metric: _combine_tags(facts, FLOW_TAGS[standard].get(metric, []), _annual_flow, currency)
+        for metric in DCF_ITEMS
+    })
+    annual.index = pd.to_datetime(annual.index)
+    annual = annual.sort_index()
     if "Insurance revenue" in flows:
         flows["Revenue"] = flows["Revenue"].fillna(flows["Insurance revenue"])
         flows = flows.drop(columns=["Insurance revenue"])
@@ -487,7 +521,7 @@ def financials_from_facts(company, all_facts):
 
     return {"source": "sec", **company, "table": table, "standard": standard,
             "currency": currency, "quarterly": quarterly, "is_bank": is_bank,
-            "diluted_shares": latest_shares,
+            "diluted_shares": latest_shares, "annual": annual,
             # An ADR: a foreign company's shares traded in the US.
             "adr": company.get("region") == "US" and not quarterly}
 
