@@ -429,6 +429,9 @@ with st.form("search", border=False):
                                  "Tesco, Rolls-Royce, LLOY.L (London), AIR.PA (Paris)")
     if right.form_submit_button("Analyse", type="primary", width="stretch"):
         choose(query)
+        # Start the page again, so it shows the company: whether this is the
+        # home page was decided above, before the search was read.
+        st.rerun()
 
 if home:
     with st.container(horizontal=True, vertical_alignment="center"):
@@ -465,7 +468,7 @@ if home:
 st.button("← Home", on_click=go_home, type="tertiary")
 
 try:
-    with st.spinner(f"Fetching {st.session_state.query} from the SEC..."):
+    with st.spinner(f"Fetching the filed figures for {st.session_state.query}..."):
         n = load_numbers(st.session_state.query)
 except CompanyNotSupported as error:
     st.warning(str(error))
